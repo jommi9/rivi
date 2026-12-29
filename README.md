@@ -74,9 +74,10 @@ CPU goes. Full numbers, method and caveats: [docs/RESULTS.md](docs/RESULTS.md).
   label fades in, and menus slide in from the side. Nothing moves at rest. Tried out first in
   the [motion study](tools/motion-study/README.md).
 - **Cinema theme for projectors.** True black, with every app except the focused one at half
-  brightness: `adb shell am start -n fi.jommi.rivi/.MainActivity --es theme cinema`.
-- **All apps, most recent first.** Every TV app on the device, with the ones you opened last at
-  the front.
+  brightness. Toggle it from the `MENU` sheet (or via
+  `adb shell am start -n fi.jommi.rivi/.MainActivity --es theme cinema`).
+- **All apps, most recent first.** Every TV app on the device (plus sideloaded user apps), with
+  the ones you opened last at the front.
 - **Settings and inputs one click away.** A gear tile for Android Settings (picture, keystone and
   focus on projectors) and an HDMI tile for the input switcher.
 - **Hide what you never use.** Hidden apps come back from the menu.
@@ -129,7 +130,7 @@ It cannot read what is on screen. Details: [docs/HOME_BUTTON.md](docs/HOME_BUTTO
 | D-pad | Move |
 | OK | Open the app |
 | Hold OK | A ring fills, then the tile menu slides in: add to or remove from Favourites, move left or right, hide, app info |
-| MENU | Launcher menu: Android settings, show hidden apps, open Google TV home, refresh |
+| MENU | Launcher menu: Android settings, show hidden apps, switch Midnight/Cinema theme, open Google TV home, refresh |
 | BACK | Jump to the first favourite |
 
 ## ↩️ Undo

@@ -29,7 +29,11 @@ class HomeKeyService : AccessibilityService() {
         if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS) openHome()
     }
 
-    override fun onUnbind(intent: Intent?): Boolean { connected = false; return super.onUnbind(intent) }
+    override fun onUnbind(intent: Intent?): Boolean {
+        connected = false
+        allowStockHome = false
+        return super.onUnbind(intent)
+    }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) keysSeen++

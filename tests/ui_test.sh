@@ -70,7 +70,12 @@ check "every tile has artwork within 10 s ($(kv tiles) tiles)" wait_for 10 all_b
 check "a tile has focus (focus=$(field focus))" test "$(field focus)" != none
 
 t "2. App discovery matches the package manager"
-want=$(sh_ "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER" | grep / | sed 's/^ *//' | cut -d/ -f1 | grep -v -x -e "$PKG" -e com.google.android.apps.tv.launcherx -e com.google.android.tvlauncher -e com.google.android.tungsten.setupwraith | sort -u)
+want=$( (
+  sh_ "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER" | grep / | sed 's/^ *//' | cut -d/ -f1
+  comm -12 \
+    <(sh_ "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER" | grep / | sed 's/^ *//' | cut -d/ -f1 | sort -u) \
+    <(sh_ "pm list packages -3" | sed 's/^package://' | sort -u)
+) | grep -v -x -e "$PKG" -e com.google.android.apps.tv.launcherx -e com.google.android.tvlauncher -e com.google.android.tungsten.setupwraith | sort -u)
 got=$( (field favourites; field rest; field hidden) | tr ',' '\n' | grep / | cut -d/ -f1 | sort -u)
 check "same set of packages ($(echo "$want" | grep -c .) expected, $(echo "$got" | grep -c .) shown/hidden)" test "$want" = "$got"
 for p in com.netflix.ninja com.amazon.amazonvideo.livingroom com.google.android.youtube.tv com.apple.atve.androidtv.appletv; do

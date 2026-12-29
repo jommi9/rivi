@@ -73,7 +73,7 @@ class ShadowView(context: Context) : View(context) {
 
     private fun spriteFor(w: Float, h: Float, r: Float, sigma: Float): Sprite {
         sprite?.let { if (it.w == w && it.h == h) return it }
-        val key = (w.toLong() shl 32) or h.toLong()
+        val key = (w.toLong() shl 32) or (h.toLong() and 0xFFFFFFFFL)
         return sprites.getOrPut(key) {
             // drawn at half size and stretched: a blur has no detail to lose, and it costs a quarter
             val k = 0.5f; val m = margin(sigma)
@@ -82,6 +82,12 @@ class ShadowView(context: Context) : View(context) {
             Canvas(b).drawRoundRect(RectF(m * k, m * k, (m + w) * k, (m + h) * k), r * k, r * k, p)
             Sprite(b, m, w, h)
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        animate().cancel()
+        target = null
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(c: Canvas) {

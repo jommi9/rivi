@@ -14,6 +14,8 @@
     <string name="menu_unhide_all">Show hidden apps</string>
     <string name="menu_refresh">Refresh app list</string>
     <string name="menu_android_settings">Android settings</string>
+    <string name="menu_theme_cinema">Theme: Cinema</string>
+    <string name="menu_theme_midnight">Theme: Midnight</string>
     <string name="menu_about">About Rivi</string>
     <string name="home_service_label">Rivi Home button</string>
     <string name="home_service_summary">Make the Home button open Rivi</string>

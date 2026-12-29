@@ -132,4 +132,11 @@ class HomeModelTest {
         assertEquals(true, Theme.CINEMA.unfocused < 1f)   // cinema holds unfocused tiles back
         assertEquals(1f, Theme.MIDNIGHT.unfocused)
     }
+
+    @Test fun focusTargetFallsBackToGridWhenFavouritesEmpty() {
+        val a = HomeModel.arrange(all, emptyList(), emptySet(), mapOf(arena.key to 500L))
+        assertEquals(0, a.favourites.size)
+        assertEquals(arena.key, HomeModel.focusTarget(null, a))
+        assertEquals(arena.key, HomeModel.focusTarget("missing/.Main", a))
+    }
 }

@@ -14,8 +14,8 @@ android {
         applicationId = "fi.jommi.rivi"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.15"
+        versionCode = 16
+        versionName = "0.16"
     }
 
     // Release signing is optional. Put a `signing.properties` file next to settings.gradle.kts

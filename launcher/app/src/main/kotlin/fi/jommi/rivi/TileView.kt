@@ -8,6 +8,8 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.RectF
+import android.text.TextPaint
+import android.text.TextUtils
 import android.animation.ValueAnimator
 import android.view.KeyEvent
 import android.view.View
@@ -27,7 +29,13 @@ class TileView(context: Context, val imgW: Int, val imgH: Int, private val label
     val pad: Int = maxOf(6, (imgH * 0.045f).toInt())
 
     var label: String = ""
-        set(v) { field = v; contentDescription = v }   // visible to accessibility and uiautomator
+        set(v) {
+            field = v
+            contentDescription = v   // visible to accessibility and uiautomator
+            displayLabel = if (v.isEmpty()) "" else TextUtils.ellipsize(v, textPaint, (imgW + pad).toFloat(), TextUtils.TruncateAt.END).toString()
+            invalidate()
+        }
+    private var displayLabel: String = ""
     var entryKey: String = ""
     var bitmap: Bitmap? = null
         set(v) { field = v; invalidate() }
@@ -35,7 +43,7 @@ class TileView(context: Context, val imgW: Int, val imgH: Int, private val label
     private val imgPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.placeholder }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = theme.ring }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.label; textAlign = Paint.Align.CENTER }
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.label; textAlign = Paint.Align.CENTER; textSize = labelH * 0.48f }
     private val rect = RectF()
     private val ringW: Float = maxOf(3f, imgH * 0.02f)
 
@@ -56,7 +64,6 @@ class TileView(context: Context, val imgW: Int, val imgH: Int, private val label
         isClickable = true
         isSoundEffectsEnabled = motion.sound   // otherwise the system setting would decide whether tiles click
         ringPaint.strokeWidth = ringW
-        textPaint.textSize = labelH * 0.48f
         setWillNotDraw(false)
     }
 
@@ -87,10 +94,15 @@ class TileView(context: Context, val imgW: Int, val imgH: Int, private val label
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         val s = if (gainFocus) FOCUS_SCALE else 1f
-        val a = animate().scaleX(s).scaleY(s)
-        if (motion.settle) a.setDuration(if (gainFocus) SETTLE_IN_MS else SETTLE_OUT_MS).setInterpolator(if (gainFocus) SETTLE_IN else SETTLE_OUT)
-        else a.setDuration(ANIM_MS)
-        a.start()
+        animate().cancel()
+        if (isLaidOut) {
+            val a = animate().scaleX(s).scaleY(s)
+            if (motion.settle) a.setDuration(if (gainFocus) SETTLE_IN_MS else SETTLE_OUT_MS).setInterpolator(if (gainFocus) SETTLE_IN else SETTLE_OUT)
+            else a.setDuration(ANIM_MS)
+            a.start()
+        } else {
+            scaleX = s; scaleY = s
+        }
         if (!gainFocus) stopHold()
         val to = if (gainFocus) 1f else 0f
         focusAnim?.cancel()
@@ -128,6 +140,7 @@ class TileView(context: Context, val imgW: Int, val imgH: Int, private val label
     }
 
     override fun onDetachedFromWindow() {
+        animate().cancel()
         focusAnim?.cancel(); focusAnim = null; stopHold()
         super.onDetachedFromWindow()
     }
@@ -145,13 +158,14 @@ class TileView(context: Context, val imgW: Int, val imgH: Int, private val label
         // themes that hold unfocused tiles back: the artwork brightens as the tile takes focus
         if (theme.unfocused < 1f) imgPaint.colorFilter = brightness(theme.unfocused + (1f - theme.unfocused) * ease(f))
         val b = bitmap
-        if (b != null) c.drawBitmap(b, p, p, imgPaint)
-        else { rect.set(p, p, p + imgW, p + imgH); c.drawRoundRect(rect, radius, radius, placeholderPaint) }
-        if (f > 0f && label.isNotEmpty()) {
+        rect.set(p, p, p + imgW, p + imgH)
+        if (b != null) c.drawBitmap(b, null, rect, imgPaint)
+        else c.drawRoundRect(rect, radius, radius, placeholderPaint)
+        if (f > 0f && displayLabel.isNotEmpty()) {
             // the label drops into place as it fades in
             val e = ease(f)
             textPaint.alpha = (255 * e).toInt()
-            c.drawText(label, p + imgW / 2f, p + imgH + labelH * (0.66f - 0.14f * (1f - e)), textPaint)
+            c.drawText(displayLabel, p + imgW / 2f, p + imgH + labelH * (0.66f - 0.14f * (1f - e)), textPaint)
         }
         if (holdT > 0f) {
             // Hold ring in the middle of the artwork: a dark track, and a white arc with a dark edge.

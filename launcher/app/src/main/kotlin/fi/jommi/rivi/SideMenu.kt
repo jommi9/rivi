@@ -91,6 +91,7 @@ class SideMenu(context: Context, private val theme: Theme, private val px: (Int)
     }
 
     private fun select(i: Int) {
+        if (list.childCount == 0) return
         index = i.coerceIn(0, list.childCount - 1)
         for (n in 0 until list.childCount) list.getChildAt(n).background = if (n == index) highlight else null
         (list.getChildAt(index) as? TextView)?.let { announceForAccessibility(it.text) }

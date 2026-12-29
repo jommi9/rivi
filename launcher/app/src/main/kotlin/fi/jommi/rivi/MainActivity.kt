@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -44,14 +45,19 @@ class MainActivity : Activity() {
     private lateinit var repo: AppRepository
     private lateinit var root: ScrollView
     private lateinit var page: LinearLayout
+    private lateinit var favTitle: TextView
     private lateinit var favRow: LinearLayout
     private lateinit var favScroll: HorizontalScrollView
+    private lateinit var allTitle: TextView
     private lateinit var grid: LinearLayout
     private lateinit var clock: TextView
     private var motion = Motion.DEFAULT
     private var theme = Theme.MIDNIGHT
     private var shadow: ShadowView? = null      // only with Motion.shadow
+    private var shadowLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var menu: SideMenu? = null          // created the first time a menu is opened
+    private var pkgRegistered = false
+    private var tickRegistered = false
 
     private var apps: List<AppEntry> = emptyList()
     private var inputs: AppEntry? = null
@@ -107,6 +113,7 @@ class MainActivity : Activity() {
             addDataScheme("package")
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(packageReceiver, f)
+        pkgRegistered = true
         reload()
     }
 
@@ -143,7 +150,8 @@ class MainActivity : Activity() {
         header.addView(clock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
         page.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(48) })
 
-        page.addView(sectionTitle(getString(R.string.favourites)))
+        favTitle = sectionTitle(getString(R.string.favourites))
+        page.addView(favTitle)
         favScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
             clipChildren = false; clipToPadding = false
@@ -152,12 +160,15 @@ class MainActivity : Activity() {
         shadow?.let { sh ->
             // keep the shadow under its tile while the favourites row scrolls, and after any layout pass
             favScroll.setOnScrollChangeListener { _, _, _, _, _ -> sh.place() }
-            root.viewTreeObserver.addOnGlobalLayoutListener { sh.place() }
+            val listener = ViewTreeObserver.OnGlobalLayoutListener { sh.place() }
+            shadowLayoutListener = listener
+            root.viewTreeObserver.addOnGlobalLayoutListener(listener)
         }
         favScroll.addView(favRow, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         page.addView(favScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(40) })
 
-        page.addView(sectionTitle(getString(R.string.all_apps)))
+        allTitle = sectionTitle(getString(R.string.all_apps))
+        page.addView(allTitle)
         grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(0, px(16), 0, 0) }
         page.addView(grid, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
@@ -181,13 +192,19 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        HomeKeyService.allowStockHome = false
         // the minute tick, plus the clock or the time zone being changed in Settings
-        registerReceiver(tickReceiver, IntentFilter(Intent.ACTION_TIME_TICK).apply { addAction(Intent.ACTION_TIME_CHANGED); addAction(Intent.ACTION_TIMEZONE_CHANGED) })
+        val tf = IntentFilter(Intent.ACTION_TIME_TICK).apply { addAction(Intent.ACTION_TIME_CHANGED); addAction(Intent.ACTION_TIMEZONE_CHANGED) }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(tickReceiver, tf, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(tickReceiver, tf)
+        tickRegistered = true
         updateClock()
     }
 
     override fun onPause() {
-        unregisterReceiver(tickReceiver)
+        if (tickRegistered) {
+            tickRegistered = false
+            try { unregisterReceiver(tickReceiver) } catch (_: IllegalArgumentException) {}
+        }
         currentFocus?.let { v -> if (v is TileView) prefs.lastFocus = v.entryKey }
         super.onPause()
     }
@@ -199,7 +216,15 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(packageReceiver)
+        ui.removeCallbacksAndMessages(null)
+        shadowLayoutListener?.let { l ->
+            if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnGlobalLayoutListener(l)
+            shadowLayoutListener = null
+        }
+        if (pkgRegistered) {
+            pkgRegistered = false
+            try { unregisterReceiver(packageReceiver) } catch (_: IllegalArgumentException) {}
+        }
         worker.quitSafely()
         super.onDestroy()
     }
@@ -207,6 +232,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         val m = intent?.getStringExtra(EXTRA_MOTION); val th = intent?.getStringExtra(EXTRA_THEME)
+        intent?.removeExtra(EXTRA_MOTION); intent?.removeExtra(EXTRA_THEME)
         val newMotion = m != null && Motion.parse(m) != motion; val newTheme = th != null && Theme.parse(th) !== theme
         if (newMotion) prefs.motion = m
         if (newTheme) prefs.theme = th
@@ -225,8 +251,8 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        // Home cannot be closed. BACK jumps to the first favourite.
-        favRow.getChildAt(0)?.requestFocus()
+        // Home cannot be closed. BACK jumps to the first favourite (or first grid tile if none).
+        restoreFocus(null)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -264,19 +290,21 @@ class MainActivity : Activity() {
             // so the screen fills progressively on first run and in one burst from the disk cache later.
             val favs = resolveFavourites(found, inp)
             val favSet = favs.map { it.key }.toHashSet()
-            for (e in favs) loadInto(e, favW, favH, g)
-            for (e in found) if (e.key !in favSet) loadInto(e, gridW, gridH, g)
-            inp?.let { if (it.key !in favSet) loadInto(it, gridW, gridH, g) }
+            for (e in favs) loadInto(e, favW, favH, favR, g)
+            for (e in found) if (e.key !in favSet) loadInto(e, gridW, gridH, gridR, g)
+            inp?.let { if (it.key !in favSet) loadInto(it, gridW, gridH, gridR, g) }
             if (g == gen) repo.pruneCache(
                 (favs.map { repo.cacheName(it, favW, favH, favR) } +
                  (found + listOfNotNull(inp)).filter { it.key !in favSet }.map { repo.cacheName(it, gridW, gridH, gridR) }).toHashSet())
         }
     }
 
-    private fun loadInto(e: AppEntry, w: Int, h: Int, g: Int) {
-        val b = repo.loadTile(e, w, h, if (w == favW) favR else gridR) ?: return
+    private fun loadInto(e: AppEntry, w: Int, h: Int, r: Float, g: Int) {
+        val b = repo.loadTile(e, w, h, r) ?: return
         e.bitmap = b
-        ui.post { if (g == gen) tiles[e.key]?.bitmap = b }
+        ui.post {
+            if (g == gen) tiles[e.key]?.let { t -> if (t.imgW == w && t.imgH == h) t.bitmap = b }
+        }
     }
 
     private fun items(found: List<AppEntry>) = found.map { HomeModel.Item(it.key, it.packageName, it.label) }
@@ -294,15 +322,19 @@ class MainActivity : Activity() {
     }
 
     private fun onDiscovered(found: List<AppEntry>) {
-        // keep already-decoded bitmaps when re-discovering
+        // keep already-decoded bitmaps when re-discovering, unless the app version changed
         val old = apps.associateBy { it.key }
-        for (e in found) if (e.bitmap == null) e.bitmap = old[e.key]?.bitmap
+        for (e in found) {
+            val prev = old[e.key]
+            if (e.bitmap == null && prev != null && prev.versionCode == e.versionCode) e.bitmap = prev.bitmap
+        }
         apps = found
         rebuild()
     }
 
     private fun rebuild() {
         val focusedKey = (currentFocus as? TileView)?.entryKey ?: prefs.lastFocus
+        shadow?.follow(null)
         tiles.clear(); favRow.removeAllViews(); grid.removeAllViews()
         val byKey = (apps + listOfNotNull(inputs)).associateBy { it.key }
         val arranged = arrange(apps, inputs)
@@ -310,11 +342,17 @@ class MainActivity : Activity() {
         val rest = arranged.rest.mapNotNull { byKey[it] }
         lastArranged = arranged
 
+        favTitle.visibility = if (favs.isEmpty()) View.GONE else View.VISIBLE
+        favScroll.visibility = if (favs.isEmpty()) View.GONE else View.VISIBLE
+        allTitle.visibility = if (rest.isEmpty()) View.GONE else View.VISIBLE
+
+        val g = gen
         val r = favR
         for (e in favs) {
             val t = TileView(this, favW, favH, labelH, r, motion, theme).apply { label = e.label; entryKey = e.key; bitmap = e.bitmap }
             wire(t, e)
             favRow.addView(t, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = gap - 2 * t.pad })
+            if (e.bitmap?.let { it.width != favW || it.height != favH } == true) bg.post { loadInto(e, favW, favH, r, g) }
         }
         val cols = 6
         var row: LinearLayout? = null
@@ -326,6 +364,7 @@ class MainActivity : Activity() {
             val t = TileView(this, gridW, gridH, labelH, gridR, motion, theme).apply { label = e.label; entryKey = e.key; bitmap = e.bitmap }
             wire(t, e)
             row!!.addView(t, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = gap - 2 * t.pad })
+            if (e.bitmap?.let { it.width != gridW || it.height != gridH } == true) bg.post { loadInto(e, gridW, gridH, gridR, g) }
         }
         // Grid rows: left/right at the edge should not wrap to another row.
         for (i in 0 until grid.childCount) {
@@ -357,15 +396,20 @@ class MainActivity : Activity() {
 
     // ---- actions --------------------------------------------------------------------------------
     private fun launch(e: AppEntry) {
-        prefs.touchRecent(e.key)
-        prefs.lastFocus = e.key
-        safeStart(repo.launchIntent(e), e.label)
+        if (safeStart(repo.launchIntent(e), e.label)) {
+            prefs.touchRecent(e.key)
+            prefs.lastFocus = e.key
+        }
     }
 
-    private fun safeStart(i: Intent, label: String) {
-        try { startActivity(i) } catch (ex: Exception) {
+    private fun safeStart(i: Intent, label: String): Boolean {
+        return try {
+            startActivity(i)
+            true
+        } catch (ex: Exception) {
             Toast.makeText(this, "${getString(R.string.launch_failed)} $label", Toast.LENGTH_SHORT).show()
             reload()
+            false
         }
     }
 
@@ -390,6 +434,10 @@ class MainActivity : Activity() {
         val items = ArrayList<Pair<String, () -> Unit>>()
         repo.settingsIntent()?.let { si -> items += getString(R.string.menu_android_settings) to { safeStart(si, getString(R.string.settings)) } }
         if (prefs.hidden.isNotEmpty()) items += getString(R.string.menu_unhide_all) to { prefs.hidden = emptySet(); rebuild() }
+        val nextTheme = if (theme === Theme.CINEMA) Theme.MIDNIGHT else Theme.CINEMA
+        items += getString(if (nextTheme === Theme.CINEMA) R.string.menu_theme_cinema else R.string.menu_theme_midnight) to {
+            prefs.theme = nextTheme.name; recreate()
+        }
         stockHomeIntent()?.let { sh -> items += getString(R.string.menu_stock_home) to { HomeKeyService.allowStockHome = true; safeStart(sh, "Google TV") } }
         items += getString(R.string.menu_home_button) to {
             Toast.makeText(this, getString(if (HomeKeyService.connected) R.string.home_button_on else R.string.home_button_off), Toast.LENGTH_LONG).show()

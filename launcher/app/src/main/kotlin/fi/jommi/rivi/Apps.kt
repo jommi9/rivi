@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -89,21 +90,26 @@ class AppRepository(private val context: Context) {
     )
 
     fun discover(): List<AppEntry> {
-        val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-        val leanback = pm.queryIntentActivities(q, 0)
         val seen = HashSet<String>()
         val out = ArrayList<AppEntry>()
-        for (ri in leanback) {
-            val ai = ri.activityInfo
-            if (ai.packageName in excluded || !seen.add(ai.packageName)) continue
-            val cn = ComponentName(ai.packageName, ai.name)
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-                .setComponent(cn)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            val vc = try { pm.getPackageInfo(ai.packageName, 0).let { if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() } } catch (e: Exception) { 0L }
-            val hasBanner = ai.banner != 0 || ai.applicationInfo.banner != 0
-            out.add(AppEntry(cn.flattenToShortString(), ai.packageName, ri.loadLabel(pm).toString(), intent, hasBanner, vc))
+        fun addFrom(category: String, userAppsOnly: Boolean) {
+            val q = Intent(Intent.ACTION_MAIN).addCategory(category)
+            for (ri in pm.queryIntentActivities(q, 0)) {
+                val ai = ri.activityInfo
+                if (ai.packageName in excluded || !seen.add(ai.packageName)) continue
+                if (userAppsOnly && (ai.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
+                val cn = ComponentName(ai.packageName, ai.name)
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
+                    .setComponent(cn)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                val vc = try { pm.getPackageInfo(ai.packageName, 0).let { if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() } } catch (e: Exception) { 0L }
+                val hasBanner = ai.banner != 0 || ai.applicationInfo.banner != 0
+                out.add(AppEntry(cn.flattenToShortString(), ai.packageName, ri.loadLabel(pm).toString(), intent, hasBanner, vc))
+            }
         }
+        addFrom(Intent.CATEGORY_LEANBACK_LAUNCHER, userAppsOnly = false)
+        // Also pick up sideloaded user apps that only declare a standard Android LAUNCHER activity.
+        addFrom(Intent.CATEGORY_LAUNCHER, userAppsOnly = true)
         return out
     }
 
@@ -141,19 +147,20 @@ class AppRepository(private val context: Context) {
         val cn = e.intent.component ?: return null
         val ai = try { pm.getActivityInfo(cn, 0) } catch (ex: Exception) { return null }
         val banner: Drawable? = if (e.isBanner) try { ai.loadBanner(pm) } catch (_: Exception) { null } else null
+        if (banner != null) {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            // Banners are 16:9 artwork; fill the tile (center-crop).
+            drawFitted(Canvas(bmp), banner, w, h, crop = true)
+            return bmp
+        }
+        val icon = try { ai.loadIcon(pm) } catch (_: Exception) { null } ?: return null
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        if (banner != null) {
-            // Banners are 16:9 artwork; fill the tile (center-crop).
-            drawFitted(c, banner, w, h, crop = true)
-        } else {
-            val icon = try { ai.loadIcon(pm) } catch (_: Exception) { null } ?: return null
-            c.drawColor(0xFF1A1F2A.toInt())
-            val size = (h * 0.62f).toInt()
-            val left = (w - size) / 2; val top = (h - size) / 2
-            icon.setBounds(left, top, left + size, top + size)
-            icon.draw(c)
-        }
+        c.drawColor(0xFF1A1F2A.toInt())
+        val size = (h * 0.62f).toInt()
+        val left = (w - size) / 2; val top = (h - size) / 2
+        icon.setBounds(left, top, left + size, top + size)
+        icon.draw(c)
         return bmp
     }
 
